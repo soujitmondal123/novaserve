@@ -35,24 +35,29 @@ export class NovaSecurityScanner {
 
     // 1. Audit Permissions for Wildcards
     for (const perm of ir.permissions || []) {
-      if (perm.actions.includes("*")) {
+      // IAM action patterns can contain either "*" or "?", not just a bare "*".
+      const wildcardActions = [...new Set(perm.actions.filter((action) => /[*?]/.test(action)))];
+      if (wildcardActions.length > 0) {
         findings.push({
           id: `SEC-IAM-001-${perm.id}`,
-          severity: "CRITICAL",
+          severity: wildcardActions.includes("*") ? "CRITICAL" : "HIGH",
           title: "Wildcard IAM Action Permission Detected",
           resourceId: perm.targetFunction,
-          description: `Function "${perm.targetFunction}" has wildcard "Action: '*'" permissions.`,
+          description: `Function ${JSON.stringify(perm.targetFunction)} has wildcard IAM actions in permission ${JSON.stringify(perm.id)}: ${wildcardActions.map((action) => JSON.stringify(action)).join(", ")}.`,
           remediation: "Restrict permissions to explicit IAM actions (e.g. s3:GetObject, sqs:SendMessage).",
         });
       }
 
-      if (perm.resources.includes("*") && perm.actions.some((a) => a.startsWith("s3:") || a.startsWith("dynamodb:"))) {
+      // IAM action names are case-insensitive. Keep this rule focused on
+      // the existing S3 and DynamoDB scope checks, not valid ARN suffixes.
+      const scopeSensitiveActions = perm.actions.filter((action) => /^(s3|dynamodb):/i.test(action));
+      if (perm.resources.includes("*") && scopeSensitiveActions.length > 0) {
         findings.push({
           id: `SEC-IAM-002-${perm.id}`,
           severity: "HIGH",
           title: "Unscoped Resource ARN in IAM Policy",
           resourceId: perm.targetFunction,
-          description: `Function "${perm.targetFunction}" can access all resources ("*") for actions: ${perm.actions.join(", ")}.`,
+          description: `Function ${JSON.stringify(perm.targetFunction)} has an unscoped resource ("*") in permission ${JSON.stringify(perm.id)} for actions: ${scopeSensitiveActions.map((action) => JSON.stringify(action)).join(", ")}.`,
           remediation: "Scope resource ARNs to specific bucket or table ARNs.",
         });
       }
